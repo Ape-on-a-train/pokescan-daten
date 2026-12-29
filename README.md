@@ -14,7 +14,7 @@ Kartendatenbank und Preise für die Android-App [Schlummiscanner](https://github
 - Karten und Bilder, die TCGdex fehlen, stammen von CardCorpus (Daten
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), hier mit den TCGdex-Daten zusammengeführt).
   Ihre Kennung oder Bildadresse beginnt mit `cc:`.
-- `preise.tsv` enthält Marktpreise von TCGplayer in US-Dollar, bezogen über [TCGCSV](https://tcgcsv.com), nur für
+- `preise.tsv` enthält Marktpreise von [TCGplayer](https://www.tcgplayer.com/) in US-Dollar, bezogen über [TCGCSV](https://tcgcsv.com), nur für
   Karten ohne TCGdex-Eintrag. Ein Ablauf erneuert sie einmal täglich. `zuordnung.tsv` verbindet Karten und
   Produkte; aufgenommen wird nur, was eindeutig ist.
 - `stand.json` zeigt, wann zuletzt geprüft wurde.
