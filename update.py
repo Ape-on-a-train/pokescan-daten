@@ -23,6 +23,8 @@ API = "https://api.tcgdex.net/v2"
 AGENT = {"User-Agent": "PokeScan-Daten/1 (woechentliche Erneuerung)"}
 FEATURES = 968
 PAUSE = 0.1          # Sekunden zwischen zwei Bildern, schont TCGdex
+CORPUS = "https://pokemon.cardcorpus.com/v1"
+CORPUS_IMAGE = "https://img.cardcorpus.com/s1/240/{}.avif"
 MIN_KEEP = 0.98      # Liefert TCGdex plötzlich viel weniger Karten, wird abgebrochen
 FORMAT = 1
 
@@ -56,7 +58,8 @@ def read_index(folder):
 
 
 def fingerprint(image_url, mean, proj, tmp):
-    tmp.write_bytes(fetch(image_url + "/low.webp"))
+    small = CORPUS_IMAGE.format(image_url[3:]) if image_url.startswith("cc:") else image_url + "/low.webp"
+    tmp.write_bytes(fetch(small))
     image = load(str(tmp))
     if image is None:
         return None
@@ -66,17 +69,43 @@ def fingerprint(image_url, mean, proj, tmp):
     return np.float32(1 / np.linalg.norm(code.astype(np.float32))), code
 
 
+def corpus():
+    """Bilder von CardCorpus (CC BY 4.0) für Karten, zu denen TCGdex kein Bild hat.
+
+    Ergebnis je Sprache und TCGdex-ID: Bildkennung und aufgedruckter Name. TCGdex führt bei
+    alten japanischen Sets teils falsch übersetzte Namen, der aufgedruckte ist besser.
+    """
+    ids = json.loads(fetch(CORPUS + "/ids/tcgdex.json"))["cards"]
+    result = {}
+    for lang, catalog in (("en", "english"), ("de", "german"), ("ja", "japanese")):
+        cards = {(c["set"], c["id"]): c for c in json.loads(fetch(f"{CORPUS}/cards/{catalog}.json"))["cards"]}
+        for tcgdex_id, pointer in ids[lang].items():
+            card = cards.get((pointer["set"], pointer["id"]))
+            image = card and ((card.get("picture") or {}).get("front") or {}).get("image")
+            if image:
+                result[lang, tcgdex_id] = (image, card.get("name"))
+    return result
+
+
 def main(old, new):
     new.mkdir(parents=True, exist_ok=True)
     mean, proj, known = read_index(old)
     cards = {l: json.loads(fetch(f"{API}/{l}/cards")) for l in ("en", "de", "ja")}
     sets = {l: {s["id"]: s["name"] for s in json.loads(fetch(f"{API}/{l}/sets"))} for l in cards}
+    extra = corpus()
+    # Hat eine Karte in einer der beiden Sprachen ein TCGdex-Bild, braucht sie keinen Ersatz.
+    pictured = {c["id"] for l in ("en", "de") for c in cards[l] if c.get("image")}
 
     rows, scales, codes, seen = [], [], [], set()
     added = failed = 0
     for lang, listing in cards.items():
         for c in listing:
-            url = c.get("image")
+            url, name = c.get("image"), c["name"]
+            if not url and (lang == "ja" or c["id"] not in pictured) and (lang, c["id"]) in extra:
+                image, printed = extra[lang, c["id"]]
+                url = "cc:" + image
+                if lang == "ja" and printed:
+                    name = printed
             if not url or "/tcgp/" in url:      # Pocket-Karten gibt es nur digital
                 continue
             key = ("ja:" if lang == "ja" else "") + c["id"]
@@ -92,13 +121,13 @@ def main(old, new):
                     entry = None
                 if entry is None:
                     failed += 1
-                    if failed > 200:
+                    if failed > 300:
                         sys.exit("Zu viele Bilder nicht ladbar, Abbruch.")
                     continue
                 added += 1
             seen.add(key)
             set_id = c["id"].rsplit("-", 1)[0]
-            row = [lang, c["id"], str(c["localId"]), c["name"], url, sets[lang].get(set_id, ""), sets["de"].get(set_id, "")]
+            row = [lang, c["id"], str(c["localId"]), name, url, sets[lang].get(set_id, ""), sets["de"].get(set_id, "")]
             rows.append("\t".join(" ".join(v.split()) for v in row))
             scales.append(entry[0]); codes.append(entry[1])
     (new / "bild.tmp").unlink(missing_ok=True)
