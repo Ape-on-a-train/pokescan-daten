@@ -13,7 +13,7 @@ concurrency: datenbank
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -23,36 +23,25 @@ jobs:
           python-version: "3.14"
       - run: pip install -r requirements.txt
 
-      - name: Letzte Datenbank laden
-        run: |
-          mkdir alt neu
-          gh release download daten --pattern version.json --dir alt
-          file=$(jq -r .file alt/version.json)
-          gh release download daten --pattern "$file" --dir alt
-          echo "$(jq -r .sha256 alt/version.json)  alt/$file" | sha256sum --check
-          unzip -q "alt/$file" -d alt
+      # Release „daten“ ist für die App bis 1.7, „daten2“ für die App ab 1.8.
+      - name: Datenbank für die App bis 1.7
+        run: bash erneuern.sh daten 1 version.json
 
-      - name: Neue Karten suchen
-        run: python update.py alt neu
+      - name: Datenbank für die App ab 1.8
+        if: ${{ !cancelled() }}
+        run: bash erneuern.sh daten2 2 version2.json
 
-      - name: Veröffentlichen
-        run: |
-          if [ -f neu/version.json ]; then
-            # Erst das Paket, dann version.json: Die App sieht nie ein Paket, das noch fehlt.
-            gh release upload daten neu/kartendatenbank-*.zip
-            gh release upload daten neu/version.json --clobber
-            # Nur die zwei neuesten Pakete behalten.
-            gh release view daten --json assets --jq '.assets[].name | select(startswith("kartendatenbank-"))' \
-              | sort -r | tail -n +3 | xargs -r -n1 gh release delete-asset daten --yes
-            cp neu/version.json version.json
-          fi
+      - name: Karten den Preisen zuordnen
+        if: ${{ !cancelled() }}
+        run: python prices.py zuordnung "$([ -f neu-daten2/card_index.tsv ] && echo neu-daten2 || echo alt-daten2)"
 
       - name: Prüfdatum festhalten
+        if: ${{ !cancelled() }}
         # Ohne Aktivität schaltet GitHub geplante Abläufe nach 60 Tagen ab.
         run: |
-          jq -n --arg d "$(date -u +%F)" --argjson v "$(jq '{version, cards}' version.json)" \
+          jq -n --arg d "$(date -u +%F)" --argjson v "$(jq '{version, cards}' version2.json)" \
             '{geprueft: $d} + $v' > stand.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add stand.json version.json
+          git add stand.json version.json version2.json zuordnung.tsv
           git diff --cached --quiet || { git commit -m "Datenbank geprüft: $(date -u +%F)"; git push; }

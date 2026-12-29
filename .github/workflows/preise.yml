@@ -1,0 +1,25 @@
+name: Preise erneuern
+
+on:
+  schedule:
+    - cron: "40 21 * * *"   # täglich, TCGCSV erneuert seine Daten gegen 20 Uhr UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: preise
+
+jobs:
+  preise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: python prices.py preise neu
+      - run: gh release upload daten2 neu/preise.tsv neu/preise.json --clobber
