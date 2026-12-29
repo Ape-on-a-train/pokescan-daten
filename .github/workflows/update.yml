@@ -1,0 +1,58 @@
+name: Kartendatenbank erneuern
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"   # montags, 4:17 Uhr UTC
+  workflow_dispatch:        # zusätzlich von Hand startbar
+
+permissions:
+  contents: write
+
+concurrency: datenbank
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements.txt
+
+      - name: Letzte Datenbank laden
+        run: |
+          mkdir alt neu
+          gh release download daten --pattern version.json --dir alt
+          file=$(jq -r .file alt/version.json)
+          gh release download daten --pattern "$file" --dir alt
+          echo "$(jq -r .sha256 alt/version.json)  alt/$file" | sha256sum --check
+          unzip -q "alt/$file" -d alt
+
+      - name: Neue Karten suchen
+        run: python update.py alt neu
+
+      - name: Veröffentlichen
+        run: |
+          if [ -f neu/version.json ]; then
+            # Erst das Paket, dann version.json: Die App sieht nie ein Paket, das noch fehlt.
+            gh release upload daten neu/kartendatenbank-*.zip
+            gh release upload daten neu/version.json --clobber
+            # Nur die zwei neuesten Pakete behalten.
+            gh release view daten --json assets --jq '.assets[].name | select(startswith("kartendatenbank-"))' \
+              | sort -r | tail -n +3 | xargs -r -n1 gh release delete-asset daten --yes
+            cp neu/version.json version.json
+          fi
+
+      - name: Prüfdatum festhalten
+        # Ohne Aktivität schaltet GitHub geplante Abläufe nach 60 Tagen ab.
+        run: |
+          jq -n --arg d "$(date -u +%F)" --argjson v "$(jq '{version, cards}' version.json)" \
+            '{geprueft: $d} + $v' > stand.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add stand.json version.json
+          git diff --cached --quiet || { git commit -m "Datenbank geprüft: $(date -u +%F)"; git push; }
